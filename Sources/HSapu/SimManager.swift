@@ -8,6 +8,8 @@ struct SimRuntime: Identifiable {
     let size: Int64
     var devices: Int
     let deletable: Bool
+    /// simctl mematikan simulator yang hidup bila runtime-nya dipadam, jadi runtime ini dikunci.
+    var booted = 0
 }
 
 struct SimDevice: Identifiable {
@@ -84,7 +86,8 @@ enum SimScan {
                                   name: platformName(r["platformIdentifier"] as? String ?? "") + " " + version,
                                   build: r["build"] as? String ?? "", size: size,
                                   devices: devices.filter { $0.runtimeID == rid }.count,
-                                  deletable: r["deletable"] as? Bool ?? false))
+                                  deletable: r["deletable"] as? Bool ?? false,
+                                  booted: devices.filter { $0.runtimeID == rid && $0.booted }.count))
         }
         return out.sorted { $0.size > $1.size }
     }

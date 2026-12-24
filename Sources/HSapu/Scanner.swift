@@ -20,7 +20,7 @@ enum Shell {
 }
 
 enum Scanner {
-    static let ids = ["system", "xcode", "dev", "node", "worktree", "home", "downloads", "big"]
+    static let ids = ["system", "xcode", "ai", "build", "docker", "dev", "node", "worktree", "home", "downloads", "big"]
     static let home = NSHomeDirectory()
     static let fm = FileManager.default
     static let MB: Int64 = 1024 * 1024
@@ -30,6 +30,9 @@ enum Scanner {
         switch id {
         case "system": items = system()
         case "xcode": items = xcode()
+        case "ai": items = AITools.scan()
+        case "build": items = ProjectWalk.buildItems()
+        case "docker": items = DockerScan.scan()
         case "dev": items = dev()
         case "node": items = nodeModules()
         case "worktree": items = worktrees()
@@ -39,7 +42,7 @@ enum Scanner {
         default: items = []
         }
         items = ItemMeta.enrich(items)
-        if id == "worktree" || id == "downloads" || id == "home" {
+        if id == "worktree" || id == "ai" || id == "build" || id == "docker" || id == "downloads" || id == "home" {
             return items.sorted { ($0.safety.rawValue, -$0.size) < ($1.safety.rawValue, -$1.size) }
         }
         return items.sorted { $0.size > $1.size }
@@ -74,6 +77,23 @@ enum Scanner {
                 result[paths[i]] = kb * 1024
                 lock.unlock()
             }
+        }
+        return result
+    }
+
+    /// `du` sekali untuk banyak laluan kecil, supaya beratus sesi tak perlu beratus proses.
+    static func sizesTogether(_ paths: [String]) -> [String: Int64] {
+        let chunks = stride(from: 0, to: paths.count, by: 60).map { Array(paths[$0..<min($0 + 60, paths.count)]) }
+        var result = [String: Int64]()
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: chunks.count) { i in
+            let out = Shell.run("/usr/bin/du", ["-sk"] + chunks[i]).out
+            lock.lock()
+            for l in out.split(separator: "\n") {
+                let f = l.split(separator: "\t", maxSplits: 1)
+                if f.count == 2, let kb = Int64(f[0].trimmingCharacters(in: .whitespaces)) { result[String(f[1])] = kb * 1024 }
+            }
+            lock.unlock()
         }
         return result
     }
@@ -122,7 +142,7 @@ enum Scanner {
         let trash = home + "/.Trash"
         let ts = size(trash)
         if ts >= MB {
-            items.append(CleanItem(name: "Trash", path: trash, detail: "Kosongkan terus", size: ts, safety: .safe, action: .deleteContents, selected: true))
+            items.append(CleanItem(name: "Trash", path: trash, detail: "Kosongkan terus, tak boleh dipulihkan", size: ts, safety: .review, action: .deleteContents, selected: false))
         }
         return items
     }
@@ -136,7 +156,9 @@ enum Scanner {
             ("iOS DeviceSupport", dev + "/Xcode/iOS DeviceSupport", "Simbol peranti, di-download semula bila sambung", .safe, .deleteContents),
             ("Cache simulator", dev + "/CoreSimulator/Caches", "Cache dyld simulator", .safe, .deleteContents),
             ("Xcode Archives", dev + "/Xcode/Archives", "Mengandungi dSYM untuk crash report", .review, .deleteContents),
-            ("Data semua simulator", dev + "/CoreSimulator/Devices", "App dan login dalam simulator hilang. Saiz ialah anggaran.", .review, .simulatorErase),
+            ("watchOS DeviceSupport", dev + "/Xcode/watchOS DeviceSupport", "Simbol peranti, di-download semula bila sambung", .safe, .deleteContents),
+            ("tvOS DeviceSupport", dev + "/Xcode/tvOS DeviceSupport", "Simbol peranti, di-download semula bila sambung", .safe, .deleteContents),
+            ("Simulator ujian Xcode", dev + "/XCTestDevices", "Klon simulator untuk ujian selari, dicipta semula", .review, .deleteContents),
         ]
         let paths = defs.map { $0.1 }.filter { exists($0) }
         let sz = fastSizes(paths)
@@ -146,6 +168,28 @@ enum Scanner {
             if s >= 10 * MB {
                 items.append(CleanItem(name: d.0, path: d.1, detail: d.2, size: s, safety: d.3, action: d.4, selected: d.3 == .safe))
             }
+        }
+        return items + simulators()
+    }
+
+    static func simulators() -> [CleanItem] {
+        guard fm.isExecutableFile(atPath: SimScan.xcrun) else { return [] }
+        let names = SimScan.parseRuntimeNames(SimScan.ctl(["list", "runtimes", "-j"], timeout: 40).out)
+        let devices = SimScan.parseDevices(SimScan.ctl(["list", "devices", "-j"], timeout: 40).out, runtimeNames: names)
+        let off = devices.filter { !$0.booted && $0.available }
+        let on = devices.filter { $0.booted }.count
+        var items = [CleanItem]()
+        let total = fastSizes(off.map { $0.dataPath }).values.reduce(0, +)
+        if total >= 100 * MB {
+            items.append(CleanItem(name: "Data simulator yang dimatikan", path: home + "/Library/Developer/CoreSimulator/Devices",
+                                   detail: "\(off.count) simulator, app dan login di dalamnya hilang · \(on) yang hidup tak disentuh",
+                                   size: total, safety: .review, action: .simulatorErase, selected: false, kind: "Simulator"))
+        }
+        for r in SimScan.parseRuntimes(SimScan.ctl(["runtime", "list", "-j"], timeout: 40).out, devices: devices) where r.deletable {
+            items.append(CleanItem(name: "Runtime \(r.name) (\(r.build))", path: "/Library/Developer/CoreSimulator",
+                                   detail: r.booted > 0 ? "Sedang digunakan oleh simulator yang hidup"
+                                       : "\(r.devices) peranti menggunakannya, di-download semula dari Xcode",
+                                   size: r.size, safety: r.booted > 0 ? .locked : .review, action: .simRuntime(r.id), selected: false, kind: "Runtime"))
         }
         return items
     }
@@ -160,10 +204,11 @@ enum Scanner {
             ("Dart pub cache", home + "/.pub-cache", "Pakej Flutter dan Dart", .review, .delete),
             ("Cargo registry", home + "/.cargo/registry", "Pakej Rust", .safe, .delete),
             ("CocoaPods repos", home + "/.cocoapods/repos", "Spec repo CocoaPods", .safe, .delete),
-            ("Sesi Codex", home + "/.codex/sessions", "History sesi Codex lama", .review, .delete),
+            ("pnpm store", home + "/Library/pnpm/store", "Di-download semula pada pnpm install", .review, .delete),
         ]
         let cache = home + "/.cache"
         for c in children(cache) where !c.hasPrefix(".") {
+            if c.hasPrefix("codex") { defs.append((c, cache + "/" + c, "Runtime Codex, tutup Codex dulu, di-download semula", .review, .delete)); continue }
             defs.append((c, cache + "/" + c, "Cache dalam ~/.cache", .safe, .delete))
         }
         let avd = home + "/.android/avd"
@@ -187,22 +232,7 @@ enum Scanner {
     static let skipTop: Set<String> = ["Library", "Applications", "Pictures", "Music", "Movies", "Desktop", "Documents", "Downloads", "Public"]
 
     static func nodeModules() -> [CleanItem] {
-        var found = [String]()
-        func walk(_ dir: String, _ depth: Int) {
-            for c in children(dir) {
-                if c.hasPrefix(".") { continue }
-                let p = dir + "/" + c
-                if depth == 0 && skipTop.contains(c) { continue }
-                if c == "node_modules" {
-                    if isDir(p) { found.append(p) }
-                    continue
-                }
-                if depth < 3, isDir(p), (try? fm.destinationOfSymbolicLink(atPath: p)) == nil {
-                    walk(p, depth + 1)
-                }
-            }
-        }
-        walk(home, 0)
+        let found = ProjectWalk.run().modules
         let sz = fastSizes(found)
         return found.compactMap { p in
             let s = sz[p] ?? 0
@@ -217,12 +247,26 @@ enum Scanner {
 
     static let git = "/usr/bin/git"
 
-    static func worktrees() -> [CleanItem] {
-        var repos = [String]()
-        for c in children(home) where !c.hasPrefix(".") && !skipTop.contains(c) {
-            let repo = home + "/" + c
-            if isDir(repo + "/.git") { repos.append(repo) }
+    /// Repo git dalam folder pengguna, sehingga tiga aras ke dalam, termasuk Documents dan Desktop.
+    static func repos(home: String = Scanner.home) -> [String] {
+        var out = [String]()
+        func walk(_ dir: String, _ depth: Int) {
+            if isDir(dir + "/.git") { out.append(dir); return }
+            guard depth < 3 else { return }
+            for c in children(dir) where !c.hasPrefix(".") && c != "node_modules" {
+                let p = dir + "/" + c
+                if ProjectWalk.realDir(p) { walk(p, depth + 1) }
+            }
         }
+        for c in children(home) where !c.hasPrefix(".") && (!skipTop.contains(c) || c == "Documents" || c == "Desktop") {
+            let p = home + "/" + c
+            if ProjectWalk.realDir(p) { walk(p, 1) }
+        }
+        return out
+    }
+
+    static func worktreeEntries(home: String = Scanner.home) -> [(repo: String, path: String)] {
+        let repos = repos(home: home)
         var entries = [(repo: String, path: String)]()
         let entryLock = NSLock()
         DispatchQueue.concurrentPerform(iterations: repos.count) { i in
@@ -237,58 +281,50 @@ enum Scanner {
                 if isDir(p), !found.contains(p) { found.append(p) }
             }
             entryLock.lock()
-            for p in found { entries.append((repo, p)) }
+            for p in found where !entries.contains(where: { $0.path == p }) { entries.append((repo, p)) }
             entryLock.unlock()
         }
+        return entries
+    }
+
+    static func worktrees() -> [CleanItem] {
+        let entries = worktreeEntries()
         guard !entries.isEmpty else { return [] }
-        var mainOf = [String: String]()
-        for repo in Set(entries.map { $0.repo }) {
-            for cand in ["main", "master"] {
-                if Shell.run(git, ["-C", repo, "rev-parse", "--verify", "--quiet", cand]).status == 0 {
-                    mainOf[repo] = cand
-                    break
-                }
-            }
-        }
-        let sz = cachedSizes(entries.map { $0.path })
+        let bases = Dictionary(uniqueKeysWithValues: Set(entries.map { $0.repo }).map { ($0, WorktreeStatus.bases($0)) })
+        let busy = WorktreeStatus.busyFolders()
+        let sz = fastSizes(entries.map { $0.path })
         let lock = NSLock()
         var items = [CleanItem]()
         DispatchQueue.concurrentPerform(iterations: entries.count) { i in
             let e = entries[i]
             let s = sz[e.path] ?? 0
-            let branchOut = Shell.run(git, ["-C", e.path, "rev-parse", "--abbrev-ref", "HEAD"])
-            let valid = branchOut.status == 0 && fm.fileExists(atPath: e.path + "/.git")
-            let branch = branchOut.out.trimmingCharacters(in: .whitespacesAndNewlines)
-            let dirty = Shell.run(git, ["-C", e.path, "status", "--porcelain"]).out.split(separator: "\n").count
-            var merged = false
-            if valid, let main = mainOf[e.repo] {
-                merged = Shell.run(git, ["-C", e.path, "merge-base", "--is-ancestor", "HEAD", main]).status == 0
-            }
-            var unpushed = 0
-            if valid, !merged {
-                let up = Shell.run(git, ["-C", e.path, "rev-list", "--count", "@{u}..HEAD"])
-                if up.status == 0 { unpushed = Int(up.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 }
-            }
+            let st = WorktreeStatus.read(e.path, bases: bases[e.repo] ?? [], busy: busy)
             let repoName = (e.repo as NSString).lastPathComponent
             let safety: Safety
             var note: String
-            if !valid {
+            if !st.valid {
                 safety = .locked
                 note = "Bukan worktree git yang sah"
-            } else if dirty > 0 {
+            } else if st.inUse {
                 safety = .locked
-                note = "\(dirty) fail belum commit"
-            } else if unpushed > 0 {
+                note = "Sedang digunakan"
+            } else if st.dirty > 0 {
                 safety = .locked
-                note = "\(unpushed) commit belum push"
-            } else if merged {
+                note = "\(st.dirty) fail belum commit"
+            } else if st.detached && st.unpushed > 0 {
+                safety = .locked
+                note = "\(st.unpushed) commit tanpa branch"
+            } else if st.merged {
                 safety = .safe
                 note = "Dah merge, bersih"
+            } else if st.unpushed > 0 {
+                safety = .review
+                note = "\(st.unpushed) commit belum push, branch kekal"
             } else {
                 safety = .review
                 note = "Belum merge, bersih"
             }
-            note = "\(repoName) · \(branch == "HEAD" ? "detached" : branch) · \(note)"
+            note = "\(repoName) · \(st.branch) · \(note)"
             let item = CleanItem(name: (e.path as NSString).lastPathComponent, path: e.path, detail: note,
                                  size: s, safety: safety, action: .worktree(repo: e.repo), selected: false)
             lock.lock()
@@ -301,25 +337,14 @@ enum Scanner {
     // MARK: home folders
 
     static func homeFolders() -> [CleanItem] {
-        let covered: Set<String> = [".Trash", ".gradle", ".npm", ".cache", ".pub-cache", ".cargo", ".cocoapods", ".android", ".claude", ".codex", ".DS_Store"]
+        let covered: Set<String> = [".Trash", ".gradle", ".npm", ".cache", ".pub-cache", ".cargo", ".cocoapods", ".android", ".Trashes", ".claude", ".codex", ".DS_Store"]
         var top = [String]()
         for c in children(home) where !skipTop.contains(c) && !covered.contains(c) {
             let p = home + "/" + c
             if fm.fileExists(atPath: p + "/.git") && !isDir(p + "/.git") { continue }
             top.append(p)
         }
-        let containers: [(String, Set<String>, String)] = [
-            (".claude", ["projects"], "Data Claude Code"),
-            (".claude/projects", [], "History sesi Claude Code untuk projek ini"),
-            (".codex", ["sessions"], "Data Codex"),
-        ]
-        var inner = [(path: String, label: String, hint: String)]()
-        for (dir, skip, hint) in containers {
-            for c in children(home + "/" + dir) where !skip.contains(c) {
-                inner.append((home + "/" + dir + "/" + c, dir + "/" + c, hint))
-            }
-        }
-        let sz = fastSizes(top + inner.map { $0.path })
+        let sz = fastSizes(top)
         let df = DateFormatter()
         df.locale = Lang.locale
         df.dateFormat = "d MMM yyyy"
@@ -332,13 +357,13 @@ enum Scanner {
             let lower = name.lowercased()
             let dir = isDir(p)
             if isDir(p + "/.git") {
-                items.append(CleanItem(name: name, path: p, detail: "Projek git, tak disentuh. Lihat Worktree git dan node_modules untuk bahagian yang boleh dibuang.",
-                                       size: s, safety: .locked, action: .trash, selected: false))
+                items.append(CleanItem(name: name, path: p, detail: "Projek git, tak disentuh. Klik untuk lihat Build output yang boleh dibuang.",
+                                       size: s, safety: .locked, action: .trash, selected: false, link: "build"))
                 continue
             }
             if dir, children(p).contains(where: { fm.fileExists(atPath: p + "/" + $0 + "/.git") && !isDir(p + "/" + $0 + "/.git") }) {
                 items.append(CleanItem(name: name, path: p, detail: "Mengandungi git worktree. Buang melalui kategori Worktree git.",
-                                       size: s, safety: .locked, action: .trash, selected: false))
+                                       size: s, safety: .locked, action: .trash, selected: false, link: "worktree"))
                 continue
             }
             if dir, lower.contains("backup") {
@@ -369,8 +394,12 @@ enum Scanner {
                 hint = "Persekitaran Python, boleh dicipta semula"
             } else if lower.hasPrefix("actions-runner") {
                 hint = "Runner GitHub Actions. Jangan buang kalau CI masih guna"
+            } else if lower == ".u2net" {
+                hint = "Model AI, di-download semula"
             } else if name.hasPrefix(".") {
-                hint = "Data alat \(name)"
+                // Folder tersembunyi menyimpan program, kunci dan tetapan alat lain (.local, .ssh, .docker).
+                items.append(CleanItem(name: name, path: p, detail: "Data alat \(name), tak disentuh", size: s, safety: .locked, action: .trash, selected: false))
+                continue
             } else {
                 let attrs = try? fm.attributesOfItem(atPath: p)
                 let when = (attrs?[.modificationDate] as? Date).map { df.string(from: $0) } ?? "tarikh tak diketahui"
@@ -378,19 +407,6 @@ enum Scanner {
             }
             items.append(CleanItem(name: name, path: p, detail: hint + " · dialih ke Trash",
                                    size: s, safety: safety, action: .trash, selected: safety == .safe))
-        }
-        for i in inner {
-            let s = sz[i.path] ?? 0
-            guard s >= 200 * MB else { continue }
-            var label = i.label
-            if label.hasPrefix(".claude/projects/") {
-                var proj = String(label.dropFirst(".claude/projects/".count))
-                let prefix = home.replacingOccurrences(of: "/", with: "-") + "-"
-                if proj.hasPrefix(prefix) { proj = String(proj.dropFirst(prefix.count)) }
-                label = "Sesi Claude: " + proj.replacingOccurrences(of: "--claude-worktrees-", with: " › ")
-            }
-            items.append(CleanItem(name: label, path: i.path, detail: i.hint + " · dialih ke Trash",
-                                   size: s, safety: .review, action: .trash, selected: false))
         }
         return items
     }
@@ -497,7 +513,7 @@ enum Dedupe {
     static func isWhole(_ a: CleanAction) -> Bool {
         switch a {
         case .delete, .deleteContents, .trash, .worktree: return true
-        case .trashList, .simulatorErase: return false
+        case .trashList, .simulatorErase, .idle, .docker, .simRuntime: return false
         }
     }
 
@@ -507,11 +523,14 @@ enum Dedupe {
         let wtPaths = cats.first { $0.id == "worktree" }?.items.map { $0.path } ?? []
         for c in cats.indices where cats[c].id != "worktree" {
             for i in cats[c].items.indices where cats[c].items[i].safety != .locked {
-                let prefix = cats[c].items[i].path + "/"
-                if wtPaths.contains(where: { $0.hasPrefix(prefix) }) {
+                // Item sesi hanya meliputi laluan dalam senarainya, bukan seluruh folder induk.
+                var roots = [cats[c].items[i].path]
+                if case .idle(let p, _) = cats[c].items[i].action { roots = p }
+                if wtPaths.contains(where: { w in roots.contains { w == $0 && cats[c].items[i].action.isIdle || w.hasPrefix($0 + "/") } }) {
                     cats[c].items[i].safety = .locked
                     cats[c].items[i].selected = false
                     cats[c].items[i].detail = "Mengandungi git worktree. Buang melalui kategori Worktree git."
+                    cats[c].items[i].link = "worktree"
                 }
             }
         }

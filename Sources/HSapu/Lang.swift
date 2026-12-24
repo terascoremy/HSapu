@@ -20,6 +20,11 @@ final class Lang: ObservableObject {
     private static let exact: [String: String] = {
         var d = [String: String]()
         for (k, v) in pairs where !k.contains("{") { d[k] = v }
+        // Serpihan seperti "Hari ini · " juga perlu dikenali selepas ayat dipecah pada " · ".
+        for (k, v) in pairs where !k.contains("{") && (k.hasPrefix(" · ") || k.hasSuffix(" · ")) {
+            let bare = k.replacingOccurrences(of: " · ", with: "")
+            if d[bare] == nil { d[bare] = v.replacingOccurrences(of: " · ", with: "") }
+        }
         return d
     }()
     private static let patterns: [(NSRegularExpression, String)] = pairs.filter { $0.0.contains("{") }.compactMap { k, v in
@@ -38,13 +43,16 @@ final class Lang: ObservableObject {
         var out = s
         if let e = exact[s] { out = e } else {
             let ns = s as NSString
-            for (re, tpl) in patterns {
+            // Ayat dengan " · " diterjemah sebahagian demi sebahagian, kecuali ada corak yang memang mengandunginya.
+            // Jika tidak, "{1} dialih ke Trash" menelan keseluruhan butiran.
+            let dotted = s.contains(" · ")
+            for (re, tpl) in patterns where !dotted || re.pattern.contains(" · ") {
                 guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { continue }
                 var t = tpl
                 for i in 1..<m.numberOfRanges { t = t.replacingOccurrences(of: "{\(i)}", with: translate(ns.substring(with: m.range(at: i)))) }
                 out = t; break
             }
-            if out == s, s.contains(" · ") {
+            if out == s, dotted {
                 out = s.components(separatedBy: " · ").map { translate($0) }.joined(separator: " · ")
             }
         }
@@ -77,6 +85,117 @@ extension View {
 }
 
 private let pairs: [(String, String)] = [
+    // 1.5.0
+    ("{1} dah dipilih. {2} lagi awak pilih sendiri, seperti worktree yang dah siap.", "{1} is selected. You choose the other {2} yourself, such as finished worktrees."),
+    ("lama tak disentuh", "untouched for a long time"),
+    ("Jalankan pod install untuk pasang semula", "Run pod install to install again"),
+    ("Runtime Codex, tutup Codex dulu, di-download semula", "Codex runtime, quit Codex first, downloaded again"),
+    ("1 fail belum commit", "1 uncommitted file"),
+    ("1 item", "1 item"),
+    ("1 commit belum push, branch kekal", "1 unpushed commit, branch kept"),
+    ("1 commit tanpa branch", "1 commit with no branch"),
+    ("AI tools", "AI tools"),
+    ("Sesi, fail sementara dan cache Claude serta Codex.", "Claude and Codex sessions, temporary files and caches."),
+    ("Build output", "Build output"),
+    ("Pods, .next, build dan lain-lain dalam projek. Dibina semula bila perlu.", "Pods, .next, build and similar folders in your projects. Rebuilt when needed."),
+    ("Build cache, image dan container yang tak digunakan.", "Unused build cache, images and containers."),
+    ("Fail build, simbol peranti, data dan runtime simulator.", "Build files, device symbols, simulator data and runtimes."),
+    ("{1} selamat dibuang", "{1} safe to remove"),
+    ("{1} perlu disemak", "{1} to review"),
+    ("{1} ada dalam Trash. Kosongkan Trash untuk bebaskan ruang itu.", "{1} is in the Trash. Empty the Trash to free that space."),
+    ("{1} lagi perlu disemak dulu. Buka kategori untuk pilih.", "{1} more needs your review. Open a category to choose."),
+    ("Cache dan fail lama yang dibina semula bila perlu.", "Caches and old files that are rebuilt when needed."),
+    ("Kosongkan Trash", "Empty Trash"),
+    ("Lihat", "View"),
+    ("{1} ke Trash dulu", "{1} goes to Trash first"),
+    ("Disk hampir penuh, tinggal {1}", "Disk almost full, {1} left"),
+    ("Ruang disk rendah, tinggal {1}", "Low disk space, {1} left"),
+    ("Disk hampir penuh", "Disk almost full"),
+    ("Paling besar sekarang: {1} ({2})", "Biggest right now: {1} ({2})"),
+    ("Tinggal {1}. Paling besar: {2} ({3}).", "{1} left. Biggest: {2} ({3})."),
+    ("HSapu jumpa {1} selamat dibuang", "HSapu found {1} safe to remove"),
+    ("Tak digunakan > 7 hari", "Unused > 7 days"),
+    ("Pilih sesi lama", "Select old sessions"),
+    ("Lebih {1} hari", "Older than {1} days"),
+    ("Berhenti", "Stop"),
+    ("Berhenti selepas item ini", "Stopping after this item"),
+    ("Membuang {1} daripada {2}", "Removing {1} of {2}"),
+    ("{1} boleh dibuang", "{1} can be removed"),
+    ("Amaran kedua dihantar bila hampir penuh. Monitoring hanya berjalan selagi HSapu dibuka (ikon di bar menu).", "A second alert is sent when the disk is almost full. Monitoring only runs while HSapu is open (icon in the menu bar)."),
+    ("Kosongkan terus, tak boleh dipulihkan", "Emptied for good, cannot be restored"),
+    ("Sesi Claude: projek kecil", "Claude sessions: small projects"),
+    ("Sesi Codex: arkib", "Codex sessions: archived"),
+    ("Sesi Claude: {1}", "Claude sessions: {1}"),
+    ("Sesi Claude", "Claude sessions"),
+    ("1–7 hari", "1–7 days"),
+    ("8–30 hari", "8–30 days"),
+    ("31–90 hari", "31–90 days"),
+    ("lebih 90 hari", "over 90 days"),
+    ("lebih 7 hari", "over 7 days"),
+    ("aktif", "active"),
+    ("ada projek git", "contains a git project"),
+    ("{1} sesi", "{1} sessions"),
+    ("chat ini tak boleh disambung lagi", "these chats can no longer be resumed"),
+    ("dialih ke Trash", "moved to Trash"),
+    ("{1} sesi sedang dibuka atau digunakan dalam 24 jam, tak disentuh", "{1} sessions open or used in the last 24 hours, left alone"),
+    ("Tak dapat pastikan sesi yang aktif, jadi semuanya dikunci", "Could not tell which sessions are active, so all are locked"),
+    ("Fail sementara Claude", "Claude temporary files"),
+    ("Fail sementara", "Temporary files"),
+    ("Cache", "Cache"),
+    ("Data", "Data"),
+    ("{1} folder", "{1} folders"),
+    ("Scratchpad sesi lama, tak digunakan lagi", "Scratch files from old sessions, no longer used"),
+    ("Scratchpad sesi baru-baru ini", "Scratch files from recent sessions"),
+    ("Mungkin ada kod yang belum di-push, semak dalam Finder dulu", "May hold unpushed code, check in Finder first"),
+    ("Digunakan dalam 24 jam, tak disentuh", "Used in the last 24 hours, left alone"),
+    ("Tutup app Claude dulu, kemudian scan semula", "Quit the Claude app first, then scan again"),
+    ("Log debug Claude", "Claude debug logs"),
+    ("Log lama, dibina semula", "Old logs, recreated"),
+    ("Fail dimuat naik ke Claude", "Files uploaded to Claude"),
+    ("Salinan fail yang dilampirkan dalam chat", "Copies of files attached to chats"),
+    ("Checkpoint fail Claude", "Claude file checkpoints"),
+    ("Untuk undur suntingan dalam sesi lama", "Used to undo edits in old sessions"),
+    ("Gambar Codex", "Codex images"),
+    ("Gambar yang Codex hasilkan. Semak dulu, mungkin ada yang nak disimpan", "Images Codex generated. Check first, you may want to keep some"),
+    ("Visualisasi Codex", "Codex visualizations"),
+    ("Carta dan halaman yang Codex hasilkan", "Charts and pages Codex generated"),
+    ("Build simulator Claude", "Claude simulator builds"),
+    ("Hasil build app untuk panel simulator", "App builds for the simulator panel"),
+    ("VM Cowork Claude", "Claude Cowork VM"),
+    ("Diurus oleh app Claude, tak disentuh", "Managed by the Claude app, left alone"),
+    ("App Claude: {1}", "Claude app: {1}"),
+    ("Cache app, dibina semula", "App cache, rebuilt"),
+    ("Pangkalan data Codex: {1}", "Codex database: {1}"),
+    ("Codex rosak jika fail ini dibuang, tak disentuh", "Removing this file breaks Codex, left alone"),
+    ("Projek sedang dibuka, dev server mungkin perlu dimulakan semula", "Project is open, a dev server may need a restart"),
+    ("Ada fail release (.ipa, .aab atau .apk) di dalam", "Contains release files (.ipa, .aab or .apk)"),
+    ("Tiada dalam .gitignore, semak dulu", "Not in .gitignore, check first"),
+    ("Dibina dalam 7 hari ini", "Built in the last 7 days"),
+    ("Dibina semula pada build seterusnya", "Rebuilt on the next build"),
+    ("Buka Docker, kemudian scan semula untuk lihat apa yang boleh dibuang", "Open Docker, then scan again to see what can be removed"),
+    ("Build cache Docker", "Docker build cache"),
+    ("Dibina semula pada docker build seterusnya", "Rebuilt on the next docker build"),
+    ("Image Docker tak digunakan", "Unused Docker images"),
+    ("Tiada container menggunakannya. Image yang dibina sendiri perlu di-build semula", "No container uses them. Images you built yourself must be rebuilt"),
+    ("Container Docker yang berhenti", "Stopped Docker containers"),
+    ("Data di dalam container hilang, volume kekal", "Data inside the containers is lost, volumes stay"),
+    ("Volume Docker tak digunakan", "Unused Docker volumes"),
+    ("Mungkin ada database, jadi HSapu tak sentuh. Buang sendiri dalam Docker", "May hold databases, so HSapu leaves them alone. Remove them in Docker yourself"),
+    ("Simulator ujian Xcode", "Xcode test simulators"),
+    ("Klon simulator untuk ujian selari, dicipta semula", "Simulator clones for parallel tests, created again"),
+    ("Data simulator yang dimatikan", "Data of shut down simulators"),
+    ("{1} simulator, app dan login di dalamnya hilang", "{1} simulators, their apps and logins are lost"),
+    ("{1} yang hidup tak disentuh", "{1} running left alone"),
+    ("Runtime {1} ({2})", "Runtime {1} ({2})"),
+    ("Sedang digunakan oleh simulator yang hidup", "In use by a running simulator"),
+    ("{1} peranti menggunakannya, di-download semula dari Xcode", "used by {1} devices, download again from Xcode"),
+    ("matikan {1} yang hidup dulu", "shut down {1} running first"),
+    ("Simulator yang dimatikan di-erase", "Shut down simulators erased"),
+    ("Di-download semula pada pnpm install", "Downloaded again on pnpm install"),
+    ("Projek git, tak disentuh. Klik untuk lihat Build output yang boleh dibuang.", "Git project, left alone. Click to see its removable build output."),
+    ("Data alat {1}, tak disentuh", "{1} tool data, left alone"),
+    ("Model AI, di-download semula", "AI model, downloaded again"),
+    ("{1}: {2} dilangkau sebab sedang digunakan", "{1}: {2} skipped because they are in use"),
     ("Semua kategori", "All categories"),
     ("Pembersih", "Cleaner"), ("Pembersih (ke Tong Sampah)", "Cleaner (to Trash)"), ("Ke Tong Sampah", "To Trash"), ("Dikosongkan terus", "Emptied"),
     ("Cleaner (ke Trash)", "Cleaner (to Trash)"),
@@ -105,6 +224,7 @@ private let pairs: [(String, String)] = [
     ("Tiada clean-up pada {1}", "No clean-up on {1}"),
     ("GB dibebaskan setiap hari", "GB freed each day"),
     ("Hari", "Day"),
+    ("1 tindakan · 1 item", "1 action · 1 item"), ("1 tindakan · {1} item", "1 action · {1} items"),
     ("{1} tindakan · {2} item", "{1} actions · {2} items"),
     ("{1} item", "{1} items"),
     ("dan {1} lagi", "and {1} more"),
@@ -129,9 +249,9 @@ private let pairs: [(String, String)] = [
     ("Tiada worktree dalam paparan ini.", "No worktrees in this view."),
     ("Buang {1} worktree?", "Remove {1} worktrees?"),
     ("Batal", "Cancel"), ("Buang", "Remove"),
-    ("Semuanya dah merge dan bersih. Folder dibuang, branch kekal dalam repo.", "All merged and clean. The folders are removed, the branches stay in the repo."),
+    ("Semuanya dah merge dan bersih. Folder dibuang, branch kekal dalam repo. Fail yang git abaikan (.env, data setempat) turut dipadam.", "All merged and clean. The folders are removed, the branches stay in the repo. Files git ignores (.env, local data) are deleted too."),
     ("Buang worktree ini?", "Remove this worktree?"),
-    ("{1} dalam {2}. Branch kekal dalam repo.", "{1} in {2}. The branch stays in the repo."),
+    ("{1} dalam {2}. Branch kekal dalam repo. Fail yang git abaikan (.env, data setempat) turut dipadam.", "{1} in {2}. The branch stays in the repo. Files git ignores (.env, local data) are deleted too."),
     ("Scan semula", "Rescan"),
     ("Buka di Terminal", "Open in Terminal"), ("Buka di editor", "Open in editor"), ("Tunjuk di Finder", "Show in Finder"),
     ("Buang worktree", "Remove worktree"),
@@ -139,7 +259,12 @@ private let pairs: [(String, String)] = [
     ("Jangan sentuh worktree ini", "Do not touch this worktree"),
     ("bukan worktree git yang sah", "not a valid git worktree"),
     ("{1} fail belum commit", "{1} uncommitted files"),
+    ("{1} commit belum push, branch kekal", "{1} unpushed commits, branch kept"),
     ("{1} commit belum push", "{1} unpushed commits"),
+    ("{1} commit tanpa branch", "{1} commits with no branch"),
+    ("sedang digunakan", "in use"), ("Sedang digunakan", "In use"),
+    ("{1}: sedang digunakan", "{1}: in use"),
+    ("Sedang digunakan, tak boleh dibuang", "In use, cannot be removed"),
     ("dah merge", "merged"),
     ("Tiada yang dah merge", "Nothing merged"),
     ("Buang {1} yang dah merge", "Remove {1} merged"),
@@ -372,4 +497,7 @@ private let pairs: [(String, String)] = [
     ("{1} daripada {2} kategori", "{1} of {2} categories"),
     ("Bahasa Melayu", "Bahasa Melayu"),
     ("Pilih bahasa antara muka. Settings ini disimpan.", "Choose the interface language. This choice is saved."),
+    ("diubah {1}", "modified {1}"),
+    // Paling umum, jadi mesti kekal di hujung.
+    ("{1} daripada {2}", "{1} of {2}"),
 ]

@@ -22,8 +22,21 @@ if cliArgs.contains("--selftest-core") {
     exit(0)
 }
 
+if cliArgs.contains("--selftest-ai") {
+    AISelfTest.run()
+    exit(0)
+}
+
 if cliArgs.contains("--selftest-hub") {
     HubSelfTest.run()
+    exit(0)
+}
+
+// Status worktree tanpa GUI dan tanpa mengira saiz (baca sahaja).
+if cliArgs.contains("--worktrees") {
+    for w in HubScan.worktrees().sorted(by: { $0.path < $1.path }) {
+        print([w.safeToRemove ? "SELAMAT" : (w.removable ? "SEMAK" : "DIKUNCI"), "\(w.dirty)", "\(w.unpushed)", w.inUse == true ? "GUNA" : "-", w.branch, w.path].joined(separator: "\t"))
+    }
     exit(0)
 }
 
@@ -40,7 +53,7 @@ if cliArgs.contains("--scan") {
     for c in cats {
         print("== \(c.id): \(c.items.count) item, \(fmt(c.total)) boleh dibuang")
         for it in c.items.prefix(cliArgs.contains("--all") ? 500 : 4) {
-            print("   \(fmt(it.size))\t\(it.safety)\t\(it.name)\t\(it.detail)")
+            print("   \(fmt(it.size))\t\(it.safety)\t\(tr(it.name))\t\(tr(it.detail))")
         }
     }
     print("Jumlah sebelum nyah-pendua: \(fmt(before)), selepas: \(fmt(after)), \(removed) item dibuang daripada senarai")

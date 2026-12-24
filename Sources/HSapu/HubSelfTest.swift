@@ -2,6 +2,58 @@ import AppKit
 import Foundation
 
 enum HubSelfTest {
+    /// Peraturan selamat dibuang, diuji pada repo sebenar dengan remote.
+    static func statusTests(_ root: String, _ check: (String, Bool) -> Void) {
+        let fm = FileManager.default
+        let origin = root + "/origin.git", repo = root + "/st"
+        @discardableResult func g(_ dir: String, _ args: String...) -> Int32 {
+            Shell.run(Scanner.git, ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"] + args).status
+        }
+        func commit(_ dir: String, _ file: String) {
+            fm.createFile(atPath: dir + "/" + file, contents: Data(file.utf8))
+            g(dir, "add", "."); g(dir, "commit", "-q", "-m", file)
+        }
+        func add(_ name: String, _ args: String...) -> String {
+            let p = root + "/st-" + name
+            _ = Shell.run(Scanner.git, ["-C", repo, "worktree", "add", "-q"] + args + [p, "origin/main"])
+            return p
+        }
+        g(root, "init", "-q", "--bare", "-b", "main", origin)
+        g(root, "clone", "-q", origin, repo)
+        g(repo, "checkout", "-q", "-B", "main")
+        commit(repo, "base"); g(repo, "push", "-q", "-u", "origin", "main")
+
+        let mergedWT = add("merged", "-b", "m1"); commit(mergedWT, "m1")
+        g(mergedWT, "push", "-q", "origin", "m1:main")   // merge di remote, main setempat ketinggalan
+        let squash = add("squash", "-b", "s1"); commit(squash, "s1"); commit(squash, "s2")
+        let land = add("land", "-b", "land")
+        g(land, "merge", "-q", "--squash", "s1"); g(land, "commit", "-q", "-m", "squash"); g(land, "push", "-q", "origin", "land:main")
+        let open = add("open", "-b", "o1"); commit(open, "o1")
+        let loose = add("loose", "--detach"); commit(loose, "l1")
+        let dirtyWT = add("dirty", "-b", "d1"); fm.createFile(atPath: dirtyWT + "/n", contents: Data())
+        g(repo, "fetch", "-q")
+
+        let bases = WorktreeStatus.bases(repo)
+        func info(_ p: String, busy: [String] = []) -> WorktreeInfo {
+            let s = WorktreeStatus.read(p, bases: bases, busy: busy)
+            return WorktreeInfo(repoName: "st", repoPath: repo, path: p, name: p, branch: s.branch, valid: s.valid, dirty: s.dirty,
+                                unpushed: s.unpushed, merged: s.merged, lastCommit: nil, size: nil, inUse: s.inUse)
+        }
+        check("merge di origin dikenali walaupun main setempat lama", info(mergedWT).safeToRemove)
+        check("squash merge dikenali", info(squash).safeToRemove)
+        let o = info(open)
+        check("belum push pada branch: boleh dibuang tetapi bukan pukal", o.unpushed == 1 && o.removable && !o.safeToRemove)
+        let l = info(loose)
+        check("detached dengan commit sendiri dikunci", l.losesCommits && !l.removable)
+        check("fail belum commit dikunci", !info(dirtyWT).removable)
+        check("folder sedang digunakan dikunci", !info(mergedWT, busy: [mergedWT + "/sub"]).removable)
+        check("nama hampir sama bukan sedang digunakan", info(mergedWT, busy: [mergedWT + "-lain"]).removable)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sleep"); p.arguments = ["20"]
+        p.currentDirectoryURL = URL(fileURLWithPath: mergedWT); try? p.run()
+        check("proses sebenar dalam folder dikesan", WorktreeStatus.isBusy(mergedWT, WorktreeStatus.busyFolders()))
+        p.terminate()
+    }
+
     static func run() {
         var ok = true
         func check(_ label: String, _ cond: Bool) {
@@ -11,6 +63,8 @@ enum HubSelfTest {
         let fm = FileManager.default
         let root = NSTemporaryDirectory() + "sapu-hubtest-" + UUID().uuidString
         try? fm.createDirectory(atPath: root, withIntermediateDirectories: true)
+        // Tanpa ini, buang worktree ujian menulis entri palsu ke sejarah sebenar pengguna.
+        AppSupport.override = root + "/support"
 
         // Senarai semak: simpan dan set semula melalui UserDefaults
         MainActor.assumeIsolated {
@@ -59,6 +113,8 @@ enum HubSelfTest {
         let blocked = Cleaner.perform(CleanItem(name: "wt-dirty", path: wtDirty, detail: "", size: 0, safety: .safe, action: .worktree(repo: repo), selected: true))
         check("git sendiri menolak buang worktree kotor", blocked != nil && fm.fileExists(atPath: wtDirty))
 
+        statusTests(root, check)
+
         // Imbasan sebenar (baca sahaja)
         let apps = HubScan.apps()
         check("scan app: jumpa app", !apps.isEmpty)
@@ -82,6 +138,7 @@ enum HubSelfTest {
         }
 
         _ = Shell.run(g, ["-C", repo, "worktree", "prune"])
+        AppSupport.override = nil
         try? fm.removeItem(atPath: root)
         print(ok ? "SEMUA LULUS" : "ADA YANG GAGAL")
     }

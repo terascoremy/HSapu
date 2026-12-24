@@ -2,6 +2,23 @@
 
 Setiap kemas kini: naikkan `appVersion` dalam `Sources/HSapu/Version.swift`, tambah entri di sini, commit, kemudian `git tag vX.Y.Z`.
 
+## 1.5.0 (2026-12-24)
+- **AI tools (baru):** sesi Claude Code dan Codex dikumpul ikut projek dan umur, dengan pilihan "Lebih 7, 30 atau 90 hari". Fail sementara Claude dan cache app Claude turut disenaraikan. Sesi yang sedang dibuka atau digunakan dalam 24 jam dikunci, dan setiap sesi disemak semula sejurus sebelum dibuang. Memori Claude tak pernah disenaraikan.
+- **Build output (baru):** `Pods`, `.next`, `.turbo`, `.dart_tool`, `build`, `.build`, `.cxx` dan lain-lain dalam projek dan worktree. Folder yang di-commit tak disenaraikan, dan folder yang mengandungi `.ipa`, `.aab` atau `.apk` release perlu disemak dulu.
+- **Docker (baru):** build cache, image dan container yang tak digunakan. Volume hanya dipaparkan, tak pernah dibuang, sebab mungkin ada database.
+- **Dibaiki, boleh hilang data:** pangkalan data Codex dan folder alat seperti `.local` boleh dipilih untuk dibuang; kini dikunci. "Data semua simulator" mematikan dan mengosongkan simulator yang sedang hidup; kini hanya yang dimatikan. Runtime yang digunakan simulator hidup dikunci. Trash tak lagi dipilih secara automatik.
+- **Dibaiki, angka:** item yang dialih ke Trash tak lagi dikira sebagai "dibebaskan". Butang Kosongkan Trash muncul selepasnya. Scan manual mengira semula semua saiz.
+- **Amaran disk dihidupkan secara asal**, dua tahap (rendah dan hampir penuh), menyebut punca terbesar dan membuka kategorinya bila diklik. Had asal ikut saiz disk.
+- **Ringkasan** menunjukkan "selamat dibuang" berasingan daripada "perlu disemak". Item yang dikunci berada di bawah senarai dan boleh diklik terus ke tempat yang boleh dibersihkan.
+- **Kemajuan dan butang Berhenti** semasa cleaning dan membuang banyak worktree. Repo dalam subfolder kini dijumpai. Worktree yang digunakan container Docker dikunci.
+- **Ringkasan** juga menerangkan bila butang Clean lebih kecil daripada jumlah selamat.
+- **Paparan:** menu dan butang tak aktif kini boleh dibaca, dan baki teks Melayu dalam mod English diterjemah.
+
+## 1.4.2 (2026-12-24)
+- **Lebih banyak worktree boleh dibuang:** status merge kini dibandingkan dengan `origin/main`, bukan `main` setempat yang selalu ketinggalan, dan PR yang di-squash merge turut dikenali. Sebelum ini kebanyakan worktree yang dah siap ditanda "Belum merge".
+- **Commit belum push tak lagi mengunci worktree** jika ada branch, sebab branch kekal selepas folder dibuang. Ia ditanda "Semak dulu" dan tak termasuk dalam buang pukal.
+- **Perlindungan baru:** worktree yang sedang digunakan (terminal, dev server, sesi Claude) dan HEAD detached dengan commit yang tiada di remote kini dikunci. Pengesahan buang memberi amaran bahawa fail yang git abaikan (`.env`, data setempat) turut dipadam.
+
 ## 1.4.1 (2026-11-15)
 - **BM campur istilah English:** teks Melayu kini guna istilah biasa dalam English (Settings, History, Update, Download, Scan, Clean, Cleaner, Trash, Monitoring), macam orang sebenarnya bercakap tentang software.
 

@@ -16,9 +16,13 @@ struct WorktreeInfo: Identifiable, Codable {
     var merged: Bool
     var lastCommit: Date?
     var size: Int64?
+    var inUse: Bool?
 
-    var needsAttention: Bool { !valid || dirty > 0 || unpushed > 0 }
-    var removable: Bool { valid && dirty == 0 && unpushed == 0 }
+    /// HEAD detached tiada branch yang menyimpan commitnya.
+    var losesCommits: Bool { branch == "detached" && unpushed > 0 }
+    var needsAttention: Bool { !valid || dirty > 0 || losesCommits || inUse == true }
+    /// Commit belum push pada branch bernama tak menghalang: branch kekal selepas folder dibuang.
+    var removable: Bool { !needsAttention }
     var safeToRemove: Bool { removable && merged }
 }
 
@@ -71,61 +75,24 @@ enum HubScan {
     // worktrees
 
     static func worktrees() -> [WorktreeInfo] {
-        var repos = [String]()
-        for c in Scanner.children(home) where !c.hasPrefix(".") && !Scanner.skipTop.contains(c) {
-            let repo = home + "/" + c
-            if Scanner.isDir(repo + "/.git") { repos.append(repo) }
-        }
-        var entries = [(repo: String, path: String)]()
+        let entries = Scanner.worktreeEntries()
         let lock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: repos.count) { i in
-            let repo = repos[i]
-            var found = [String]()
-            let out = Shell.run(git, ["-C", repo, "worktree", "list", "--porcelain"]).out
-            let listed = out.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { String($0.dropFirst(9)) }
-            for p in listed.dropFirst() where Scanner.isDir(p) { found.append(p) }
-            let claude = repo + "/.claude/worktrees"
-            for w in Scanner.children(claude) where !w.hasPrefix(".") {
-                let p = claude + "/" + w
-                if Scanner.isDir(p), !found.contains(p) { found.append(p) }
-            }
-            lock.lock()
-            for p in found { entries.append((repo, p)) }
-            lock.unlock()
-        }
         guard !entries.isEmpty else { return [] }
-        var mainOf = [String: String]()
-        for repo in Set(entries.map { $0.repo }) {
-            for cand in ["main", "master"] where Shell.run(git, ["-C", repo, "rev-parse", "--verify", "--quiet", cand]).status == 0 {
-                mainOf[repo] = cand
-                break
-            }
-        }
+        let bases = Dictionary(uniqueKeysWithValues: Set(entries.map { $0.repo }).map { ($0, WorktreeStatus.bases($0)) })
+        let busy = WorktreeStatus.busyFolders()
         var result = [WorktreeInfo]()
         DispatchQueue.concurrentPerform(iterations: entries.count) { i in
             let e = entries[i]
-            let b = Shell.run(git, ["-C", e.path, "rev-parse", "--abbrev-ref", "HEAD"])
-            let valid = b.status == 0 && fm.fileExists(atPath: e.path + "/.git")
-            let branch = b.out.trimmingCharacters(in: .whitespacesAndNewlines)
-            let dirty = Shell.run(git, ["-C", e.path, "status", "--porcelain"]).out.split(separator: "\n").count
-            var merged = false
-            if valid, let m = mainOf[e.repo] {
-                merged = Shell.run(git, ["-C", e.path, "merge-base", "--is-ancestor", "HEAD", m]).status == 0
-            }
-            var unpushed = 0
-            if valid, !merged {
-                let up = Shell.run(git, ["-C", e.path, "rev-list", "--count", "@{u}..HEAD"])
-                if up.status == 0 { unpushed = Int(up.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 }
-            }
+            let s = WorktreeStatus.read(e.path, bases: bases[e.repo] ?? [], busy: busy)
             var date: Date?
-            if valid {
+            if s.valid {
                 let t = Shell.run(git, ["-C", e.path, "log", "-1", "--format=%ct"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let n = TimeInterval(t) { date = Date(timeIntervalSince1970: n) }
             }
             let info = WorktreeInfo(repoName: (e.repo as NSString).lastPathComponent, repoPath: e.repo, path: e.path,
                                     name: (e.path as NSString).lastPathComponent,
-                                    branch: branch == "HEAD" ? "detached" : branch, valid: valid, dirty: dirty,
-                                    unpushed: unpushed, merged: merged, lastCommit: date, size: nil)
+                                    branch: s.branch, valid: s.valid, dirty: s.dirty,
+                                    unpushed: s.unpushed, merged: s.merged, lastCommit: date, size: nil, inUse: s.inUse)
             lock.lock()
             result.append(info)
             lock.unlock()
@@ -317,6 +284,9 @@ final class HubState: ObservableObject {
     @Published var emulators = 0
     @Published var message: String?
     @Published var busy = false
+    @Published var removeDone = 0
+    @Published var removeTotal = 0
+    @Published var cancelRemove = false
     @Published var checklists: [String: [Bool]] = [:]
 
     static let checklistItems = [
@@ -441,11 +411,16 @@ final class HubState: ObservableObject {
     func remove(_ list: [WorktreeInfo]) {
         guard !busy, !list.isEmpty else { return }
         busy = true
+        removeDone = 0
+        removeTotal = list.count
+        cancelRemove = false
         message = nil
         Task.detached {
             var done = [String]()
             var errors = [String]()
-            for w in list {
+            // Cleaner menyemak status setiap worktree sekali lagi sebelum membuangnya.
+            for (n, w) in list.enumerated() {
+                if await MainActor.run(body: { self.removeDone = n; return self.cancelRemove }) { break }
                 let item = CleanItem(name: w.name, path: w.path, detail: "", size: 0, safety: .safe, action: .worktree(repo: w.repoPath), selected: true)
                 if let e = Cleaner.perform(item) { errors.append(e) } else { done.append(w.path) }
             }

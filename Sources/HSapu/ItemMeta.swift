@@ -50,8 +50,8 @@ enum ItemMeta {
         }
         for (i, r) in results {
             out[i].added = r.0
-            out[i].lastUsed = r.1
-            out[i].kind = r.2
+            out[i].lastUsed = out[i].lastUsed ?? r.1
+            out[i].kind = out[i].kind ?? r.2
         }
         return out
     }
@@ -88,7 +88,8 @@ struct ItemFilter {
             list = list.filter { ($0.lastUsed ?? $0.added).map { $0 < cutoff } ?? false }
         }
         switch sort {
-        case .size: list.sort { $0.size > $1.size }
+        // Yang dikunci di bawah: pengguna datang untuk mencari apa yang boleh dibuang.
+        case .size: list.sort { ($0.safety == .locked ? 1 : 0, -$0.size) < ($1.safety == .locked ? 1 : 0, -$1.size) }
         case .added: list.sort { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }
         case .used: list.sort { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }
         case .name: list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

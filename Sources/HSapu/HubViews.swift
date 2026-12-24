@@ -196,13 +196,13 @@ struct WorktreesView: View {
             Button("Batal", role: .cancel) {}
             Button("Buang", role: .destructive) { hub.remove(list) }
         } message: {
-            Text("Semuanya dah merge dan bersih. Folder dibuang, branch kekal dalam repo.")
+            Text("Semuanya dah merge dan bersih. Folder dibuang, branch kekal dalam repo. Fail yang git abaikan (.env, data setempat) turut dipadam.")
         }
         .alert(tr("Buang worktree ini?"), isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             Button("Batal", role: .cancel) {}
             if let p = pending { Button("Buang", role: .destructive) { hub.remove([p]) } }
         } message: {
-            Text(pending.map { "\($0.name) dalam \($0.repoName). Branch kekal dalam repo." } ?? "")
+            Text(pending.map { "\($0.name) dalam \($0.repoName). Branch kekal dalam repo. Fail yang git abaikan (.env, data setempat) turut dipadam." } ?? "")
         }
     }
 
@@ -240,7 +240,7 @@ struct WorktreesView: View {
                 IconButton(icon: "terminal", help: "Buka di Terminal") { Opener.terminal(w.path) }
                 IconButton(icon: "chevron.left.forwardslash.chevron.right", help: "Buka di editor", disabled: Opener.editorURL() == nil) { Opener.editor(w.path) }
                 IconButton(icon: "folder", help: "Tunjuk di Finder") { Opener.finder(w.path) }
-                IconButton(icon: "trash", help: w.removable ? "Buang worktree" : "Ada kerja belum selamat, tak boleh dibuang", disabled: !w.removable || hub.busy) { pending = w }
+                IconButton(icon: "trash", help: w.removable ? "Buang worktree" : (w.inUse == true ? "Sedang digunakan, tak boleh dibuang" : "Ada kerja belum selamat, tak boleh dibuang"), disabled: !w.removable || hub.busy) { pending = w }
             }
         }
         .padding(.horizontal, 14)
@@ -255,19 +255,24 @@ struct WorktreesView: View {
         var parts = [w.repoName, w.branch]
         if !w.valid { parts.append("bukan worktree git yang sah") }
         if w.dirty > 0 { parts.append("\(w.dirty) fail belum commit") }
-        if w.unpushed > 0 { parts.append("\(w.unpushed) commit belum push") }
+        if w.inUse == true { parts.append("sedang digunakan") }
+        if w.losesCommits { parts.append("\(w.unpushed) commit tanpa branch") }
+        else if w.unpushed > 0 { parts.append("\(w.unpushed) commit belum push, branch kekal") }
         if w.merged && !w.needsAttention { parts.append("dah merge") }
         return parts.joined(separator: " · ")
     }
 
     var bottom: some View {
         HStack(spacing: 12) {
-            if let m = hub.message { Text(m).font(.system(size: 12.5)).opacity(0.85).lineLimit(2) }
+            if hub.busy {
+                ProgressView(value: Double(hub.removeDone), total: Double(max(1, hub.removeTotal))).tint(.white).frame(width: 180)
+                Text("Membuang \(min(hub.removeDone + 1, hub.removeTotal)) daripada \(hub.removeTotal)").font(.system(size: 12.5)).monospacedDigit()
+                PillButton(title: "Berhenti", icon: "stop.fill", filled: false) { hub.cancelRemove = true }.disabled(hub.cancelRemove)
+            } else if let m = hub.message { Text(m).font(.system(size: 12.5)).opacity(0.85).lineLimit(2) }
             Spacer()
             PillButton(title: bulk.isEmpty ? "Tiada yang dah merge" : "Buang \(bulk.count) yang dah merge" + (sizesReady ? " (\(fmt(bulkSize)))" : ""),
                        icon: "sparkles", filled: true, tint: Theme.worktrees.a) { confirmBulk = true }
                 .disabled(bulk.isEmpty || hub.busy)
-                .opacity(bulk.isEmpty || hub.busy ? 0.5 : 1)
         }
         .padding(.horizontal, 32)
         .padding(.vertical, 16)
@@ -451,6 +456,9 @@ struct DevView: View {
                         Text("Berjalan").font(.system(size: 13.5, weight: .semibold))
                     }
                     Text("\(hub.docker.up) container aktif, \(hub.docker.total) kesemuanya.").font(.system(size: 12.5)).opacity(0.7)
+                    if let c = state.categories.first(where: { $0.id == "docker" }), c.total > 0 {
+                        PillButton(title: "\(fmt(c.total)) boleh dibuang", icon: "arrow.right", filled: false) { state.selection = .category("docker") }
+                    }
                 } else {
                     HStack(spacing: 8) {
                         Circle().fill(Color.white.opacity(0.3)).frame(width: 9, height: 9)
@@ -507,7 +515,10 @@ struct MenuBarContent: View {
                 Text("HSapu").font(.system(size: 14, weight: .bold, design: .rounded))
                 Spacer()
             }
-            line("internaldrive", "\(fmt(state.diskFree)) kosong", state.diskFree < Int64(Prefs.lowDiskGB) * 1_000_000_000 ? badColor : nil) { go(.overview) }
+            line("internaldrive", "\(fmt(state.diskFree)) kosong", state.diskLevel != .ok ? badColor : nil) { go(.overview) }
+            if state.diskLevel != .ok, let b = state.biggest {
+                line(b.icon, "Paling besar sekarang: \(b.title) (\(fmt(b.total)))", warnColor) { go(.category(b.id)) }
+            }
             line("shippingbox.circle", hub.docker.running ? "Docker berjalan, \(hub.docker.up) container aktif" : "Docker tak berjalan", nil) { go(.dev) }
             line("arrow.triangle.branch", hub.worktrees.isEmpty ? "Worktree belum di-scan" : "\(hub.attentionCount) worktree perlu perhatian, \(hub.safeWorktrees.count) boleh dibuang",
                  hub.attentionCount > 0 ? warnColor : nil) { go(.worktrees) }

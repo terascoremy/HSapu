@@ -79,11 +79,11 @@ struct SimView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(r.name).font(.system(size: 13.5, weight: .semibold))
-                            Text("Build \(r.build) · \(r.devices) peranti menggunakannya").font(.system(size: 11.5)).opacity(0.6)
+                            Text("Build \(r.build) · \(r.devices) peranti menggunakannya" + (r.booted > 0 ? " · matikan \(r.booted) yang hidup dulu" : "")).font(.system(size: 11.5)).opacity(0.6)
                         }
                         Spacer()
                         Text(fmt(r.size)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                        IconButton(icon: "trash", help: r.deletable ? "Padam runtime" : "Runtime ini tak boleh dipadam", disabled: !r.deletable || sims.busy) {
+                        IconButton(icon: "trash", help: r.deletable ? "Padam runtime" : "Runtime ini tak boleh dipadam", disabled: !r.deletable || r.booted > 0 || sims.busy) {
                             confirm = Confirm(title: "Padam runtime \(r.name)?",
                                               message: "\(fmt(r.size)) dibebaskan. \(r.devices) peranti yang menggunakannya tak boleh dihidupkan sehingga runtime di-download semula dari Xcode.",
                                               label: "Padam") { sims.deleteRuntime(r) }
@@ -160,7 +160,6 @@ struct SimView: View {
                                   label: "Erase semua") { sims.eraseAllShutdown() }
             }
             .disabled(e.isEmpty || sims.busy)
-            .opacity(e.isEmpty || sims.busy ? 0.5 : 1)
         }
         .padding(.horizontal, 32)
         .padding(.vertical, 16)

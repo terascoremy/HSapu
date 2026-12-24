@@ -9,7 +9,10 @@ func actionLabel(_ item: CleanItem, trash: Bool) -> String {
     case .delete, .deleteContents: return trash ? "Ke Trash" : "Dipadam terus"
     case .trash, .trashList: return "Ke Trash"
     case .worktree: return "Worktree dibuang, branch kekal"
-    case .simulatorErase: return "Semua simulator di-erase"
+    case .simulatorErase: return "Simulator yang dimatikan di-erase"
+    case .idle(_, let t): return t || trash ? "Ke Trash" : "Dipadam terus"
+    case .docker: return "Dipadam terus"
+    case .simRuntime: return "Runtime dipadam"
     }
 }
 
@@ -58,10 +61,13 @@ struct CleanSheet: View {
             HStack {
                 Button("Batal") { state.pending = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
+                if p.trashed(toTrash) > 0 {
+                    Text("\(fmt(p.trashed(toTrash))) ke Trash dulu").font(.system(size: 12)).opacity(0.7)
+                }
                 Button(toTrash ? "Alih \(fmt(p.total))" : "Clean \(fmt(p.total))") {
                     Prefs.trashFirst = toTrash
                     state.pending = nil
-                    state.clean(categoryID: p.categoryID, toTrash: toTrash)
+                    state.clean(categoryID: p.categoryID, toTrash: toTrash, only: p.only)
                 }
                 .keyboardShortcut(.defaultAction)
             }
@@ -261,7 +267,7 @@ struct SettingsView: View {
                 if let e = loginError { Text(e).font(.system(size: 12)).foregroundStyle(warnColor) }
                 if notifDenied { Text("Notifikasi disekat. Benarkan HSapu dalam Settings Sistem > Notifikasi.").font(.system(size: 12)).foregroundStyle(warnColor) }
                 Text(Notifier.available
-                     ? "Monitoring hanya berjalan selagi HSapu dibuka (ikon di bar menu)."
+                     ? "Amaran kedua dihantar bila hampir penuh. Monitoring hanya berjalan selagi HSapu dibuka (ikon di bar menu)."
                      : "Notifikasi hanya berfungsi bila HSapu dibuka sebagai app (.app), bukan dari terminal.")
                     .font(.system(size: 11.5)).opacity(0.55)
             }

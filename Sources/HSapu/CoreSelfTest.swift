@@ -122,6 +122,13 @@ enum CoreSelfTest {
         SizeCache.reset()
         check("cache saiz: kekal selepas dimuat semula dari fail", SizeCache.any([sizedDir])[sizedDir] == 123_456_789)
 
+        // --- Terjemahan ayat yang dipecah pada " · "
+        for (ms, en) in [("Hari ini · Khamis", "Today · Khamis"), ("Semalam · Rabu", "Yesterday · Rabu"), ("1 tindakan · 3 item", "1 action · 3 items"),
+                         ("29 sesi · chat ini tak boleh disambung lagi · dialih ke Trash", "29 sessions · these chats can no longer be resumed · moved to Trash"),
+                         ("40 daripada 40", "40 of 40")] {
+            check("terjemah: \(ms)", Lang.translate(ms) == en)
+        }
+
         // --- Codable semua jenis tindakan
         let actions: [CleanAction] = [.delete, .deleteContents, .trash, .trashList(["/a", "/b"]), .worktree(repo: "/r"), .simulatorErase]
         let items = actions.enumerated().map { CleanItem(name: "n\($0.offset)", path: "/p\($0.offset)", detail: "d", size: Int64($0.offset) * 10, safety: .review, action: $0.element, selected: $0.offset % 2 == 0) }
@@ -203,7 +210,7 @@ enum CoreSelfTest {
 
             let keep = CleanItem(name: "x", path: root + "/lagi", detail: "", size: 1, safety: .safe, action: .delete, selected: true)
             state.categories[0].items = [keep]
-            state.exclude(keep.path)
+            state.exclude(keep)
             check("kecualian: item dikeluarkan serta-merta dan disimpan", state.categories[0].items.isEmpty && Exclusions.isExcluded(keep.path))
         }
 

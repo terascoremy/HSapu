@@ -30,7 +30,9 @@ struct HSapuApp: App {
         MenuBarExtra {
             MenuBarContent().environmentObject(state).environmentObject(hub).environmentObject(sims)
         } label: {
-            Image(systemName: "sparkles")
+            if state.diskLevel == .ok { Image(systemName: "sparkles") } else {
+                HStack { Image(systemName: "exclamationmark.triangle.fill"); Text(verbatim: fmt(state.diskFree)) }
+            }
         }
         .menuBarExtraStyle(.window)
     }
@@ -58,6 +60,7 @@ struct RootView: View {
         }
         .frame(minWidth: 1100, minHeight: 780)
         .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
         .ignoresSafeArea()
         .id(lang.code)
         .sheet(item: $state.pending) { p in CleanSheet(p: p) }
@@ -231,8 +234,13 @@ struct OverviewView: View {
 
     var headline: String {
         if state.scanning && !state.hasScanned { return "Sedang scanning" }
-        if let f = state.lastFreed { return state.lastWasTrash ? "\(fmt(f)) dialih ke Trash" : "\(fmt(f)) dibebaskan" }
-        if state.hasScanned { return state.totalFound > 0 ? "\(fmt(state.totalFound)) dijumpai" : "Mac ni dah kemas" }
+        if let f = state.lastFreed {
+            return f == 0 && state.lastTrashed > 0 ? "\(fmt(state.lastTrashed)) dialih ke Trash" : "\(fmt(f)) dibebaskan"
+        }
+        if state.hasScanned {
+            if state.totalSafe > 0 { return "\(fmt(state.totalSafe)) selamat dibuang" }
+            return state.totalReview > 0 ? "\(fmt(state.totalReview)) perlu disemak" : "Mac ni dah kemas"
+        }
         return "Jom kemas Mac ni"
     }
 
@@ -240,21 +248,25 @@ struct OverviewView: View {
         if state.scanning && !state.hasScanned { return "\(state.scannedCount) daripada \(state.categories.count) kategori siap." }
         if state.hasScanned {
             if state.scanning { return "Mengemas kini di latar. Hasil scan terakhir dipaparkan dulu." }
-            if state.lastWasTrash, state.lastFreed != nil { return "Kosongkan Trash untuk bebaskan ruang sebenar." }
-            return state.totalSelected > 0
-                ? "\(fmt(state.totalSelected)) dah dipilih sebab selamat dibuang. Buka kategori untuk pilih yang lain."
-                : "Tiada yang dipilih. Buka kategori untuk pilih item."
+            if state.lastFreed != nil, state.lastTrashed > 0 { return "\(fmt(state.lastTrashed)) ada dalam Trash. Kosongkan Trash untuk bebaskan ruang itu." }
+            return state.totalReview > 0
+                ? "\(fmt(state.totalReview)) lagi perlu disemak dulu. Buka kategori untuk pilih."
+                : "Cache dan fail lama yang dibina semula bila perlu."
         }
         return "Scan untuk cari cache, fail build, worktree lama dan fail besar."
     }
 
     var body: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 20) {
             HStack(spacing: 34) {
                 DiskRing(fraction: state.usedFraction, free: state.diskFree)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(headline).font(.system(size: 36, weight: .bold, design: .rounded))
                     Text(subline).font(.system(size: 15)).opacity(0.8).fixedSize(horizontal: false, vertical: true)
+                    if state.hasScanned, !state.scanning, state.safeUnselected > 100_000_000 {
+                        Text("\(fmt(state.totalSafe - state.safeUnselected)) dah dipilih. \(fmt(state.safeUnselected)) lagi awak pilih sendiri, seperti worktree yang dah siap.")
+                            .font(.system(size: 13)).opacity(0.7).fixedSize(horizontal: false, vertical: true)
+                    }
                     if let d = state.lastScan, state.hasScanned {
                         Text("Scan terakhir \(ago(d))" + (History.totalFreed > 0 ? " · \(fmt(History.totalFreed)) dibebaskan sepanjang masa" : ""))
                             .font(.system(size: 12)).opacity(0.55)
@@ -263,6 +275,8 @@ struct OverviewView: View {
                 Spacer(minLength: 0)
             }
             .padding(.top, 56)
+
+            if state.diskLevel != .ok { lowDiskBanner }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 12) {
                 ForEach(state.categories) { c in
@@ -276,6 +290,24 @@ struct OverviewView: View {
         .padding(.bottom, 30)
     }
 
+    var lowDiskBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(state.diskLevel == .critical ? badColor : warnColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.diskLevel == .critical ? "Disk hampir penuh, tinggal \(fmt(state.diskFree))" : "Ruang disk rendah, tinggal \(fmt(state.diskFree))")
+                    .font(.system(size: 13.5, weight: .semibold))
+                if let b = state.biggest { Text("Paling besar sekarang: \(b.title) (\(fmt(b.total)))").font(.system(size: 12)).opacity(0.75) }
+            }
+            Spacer()
+            if let b = state.biggest {
+                PillButton(title: "Lihat", icon: "arrow.right", filled: false) { state.selection = .category(b.id) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.3)))
+    }
+
     @ViewBuilder var actionBar: some View {
         if state.scanning {
             ScanProgress()
@@ -283,10 +315,12 @@ struct OverviewView: View {
             HStack(spacing: 12) {
                 PillButton(title: state.scanning ? "Scanning" : "Scan semula", icon: "arrow.clockwise", filled: false) { state.scan() }
                     .disabled(state.scanning)
+                if state.lastTrashed > 0 || (state.trashItem?.size ?? 0) > 500_000_000 {
+                    PillButton(title: "Kosongkan Trash", icon: "trash", filled: false) { state.requestEmptyTrash() }
+                }
                 PillButton(title: state.totalSelected > 0 ? "Clean \(fmt(state.totalSelected))" : "Tiada pilihan",
                            icon: "sparkles", filled: true, tint: state.theme.a) { state.requestClean(categoryID: nil) }
                     .disabled(state.totalSelected == 0 || state.scanning)
-                    .opacity(state.totalSelected == 0 || state.scanning ? 0.5 : 1)
             }
         } else {
             ScanButton(scanning: state.scanning) { state.scan() }
@@ -399,6 +433,10 @@ struct PillButton: View {
     var tint: Color = .black
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
+
+    /// Butang putih yang tak aktif dulu jadi putih atas putih. Tak aktif kini sentiasa gaya gelap.
+    private var solid: Bool { filled && enabled }
 
     var body: some View {
         Button(action: action) {
@@ -406,15 +444,20 @@ struct PillButton: View {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold))
                 Text(title).font(.system(size: 14, weight: .semibold))
             }
-            .foregroundStyle(filled ? tint : Color.white)
+            .foregroundStyle(solid ? tint : Color.white.opacity(enabled ? 1 : 0.55))
             .padding(.horizontal, 20)
             .padding(.vertical, 11)
-            .background(Capsule().fill(filled ? Color.white.opacity(hover ? 0.92 : 1) : Color.white.opacity(hover ? 0.2 : 0.12)))
+            .background(Capsule().fill(solid ? Color.white.opacity(hover ? 0.92 : 1) : Color.white.opacity(hover ? 0.2 : 0.12)))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButtonStyle())
         .onHover { hover = $0 }
     }
+}
+
+/// Seperti `.plain`, tetapi tak memudarkan teks bila butang tak aktif.
+struct BareButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.75 : 1) }
 }
 
 // MARK: category
@@ -490,7 +533,7 @@ struct CategoryView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 12)).opacity(0.6)
-                    TextField("Cari nama", text: $filter.query).textFieldStyle(.plain).font(.system(size: 13))
+                    TextField(tr("Cari nama"), text: $filter.query).textFieldStyle(.plain).font(.system(size: 13))
                     if !filter.query.isEmpty {
                         Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.6) }.buttonStyle(.plain)
                     }
@@ -500,14 +543,15 @@ struct CategoryView: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
                 .frame(width: 230)
                 Menu {
-                    Picker("Isih", selection: $filter.sort) {
+                    Picker(tr("Isih"), selection: $filter.sort) {
                         ForEach(ItemSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                } label: { menuLabel("Isih: " + filter.sort.rawValue, "arrow.up.arrow.down") }
+                } label: { menuLabel(tr("Isih: ") + tr(filter.sort.rawValue), "arrow.up.arrow.down") }
                 .menuStyle(.borderlessButton).fixedSize()
                 Menu {
-                    Picker("Umur", selection: $filter.idleDays) {
+                    Picker(tr("Umur"), selection: $filter.idleDays) {
                         Text("Semua umur").tag(0)
+                        Text("Tak digunakan > 7 hari").tag(7)
                         Text("Tak digunakan > 30 hari").tag(30)
                         Text("Tak digunakan > 90 hari").tag(90)
                         Text("Tak digunakan > 180 hari").tag(180)
@@ -574,7 +618,9 @@ struct CategoryView: View {
                     Text("Tiada item yang sepadan dengan tapisan.").font(.system(size: 13)).opacity(0.65).padding(.top, 30)
                 }
                 ForEach(shown) { item in
-                    ItemRow(item: item, toggle: { state.toggle(categoryID, item.id) }, exclude: { state.exclude(item.path) })
+                    ItemRow(item: item, toggle: {
+                        if item.safety == .locked, let l = item.link { state.selection = .category(l) } else { state.toggle(categoryID, item.id) }
+                    }, exclude: { state.exclude(item) })
                 }
             }
             .padding(.horizontal, 32)
@@ -593,6 +639,17 @@ struct CategoryView: View {
             PillButton(title: filter.active ? "Pilih semua (\(selectable.count))" : "Pilih semua", icon: "checklist", filled: false) {
                 state.select(categoryID) { visible.contains($0.id) }
             }
+            if cat.items.contains(where: { $0.kind?.hasPrefix("Sesi ") == true && $0.safety != .locked }) {
+                Menu {
+                    ForEach([7, 30, 90], id: \.self) { d in
+                        Button("Lebih \(d) hari") {
+                            let cutoff = Date().addingTimeInterval(-Double(d) * 86400)
+                            state.select(categoryID) { $0.selected || ($0.kind?.hasPrefix("Sesi ") == true && ($0.lastUsed ?? Date()) < cutoff) }
+                        }
+                    }
+                } label: { menuLabel("Pilih sesi lama", "clock.arrow.circlepath") }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
             PillButton(title: "Kosongkan", icon: "xmark", filled: false) {
                 state.select(categoryID) { _ in false }
             }
@@ -602,7 +659,6 @@ struct CategoryView: View {
             PillButton(title: cat.selectedSize > 0 ? "Clean \(fmt(cat.selectedSize))" : "Clean",
                        icon: "sparkles", filled: true, tint: cat.theme.a) { state.requestClean(categoryID: categoryID) }
                 .disabled(cat.selectedItems.isEmpty || state.scanning)
-                .opacity(cat.selectedItems.isEmpty || state.scanning ? 0.5 : 1)
         }
         .padding(.horizontal, 32)
         .padding(.vertical, 16)
@@ -638,11 +694,16 @@ struct ItemRow: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(item.added.map { "Ditambah " + shortDate($0) } ?? "Ditambah -")
-                    Text(item.lastUsed.map { "Digunakan " + ago($0) } ?? "Digunakan -")
+                    Text(item.added.map { tr("Ditambah ") + shortDate($0) } ?? "Ditambah -")
+                    Text(item.lastUsed.map { tr("Digunakan ") + tr(ago($0)) } ?? "Digunakan -")
                 }
                 .font(.system(size: 11)).opacity(0.6).lineLimit(1).frame(width: 150, alignment: .trailing)
-                SafetyChip(safety: item.safety)
+                if locked && item.link != nil {
+                    HStack(spacing: 4) { Text("Lihat").font(.system(size: 11.5, weight: .semibold)); Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)) }
+                        .padding(.horizontal, 8).padding(.vertical, 4).background(Capsule().fill(Color.white.opacity(0.16)))
+                } else {
+                    SafetyChip(safety: item.safety)
+                }
                 Text(fmt(item.size)).font(.system(size: 13.5, weight: .semibold)).monospacedDigit().frame(width: 84, alignment: .trailing)
             }
             .padding(.horizontal, 14)
@@ -704,6 +765,8 @@ struct CleaningOverlay: View {
                 Text("Sedang cleaning").font(.system(size: 20, weight: .bold, design: .rounded))
                 ProgressView(value: state.cleanProgress).tint(.white).frame(width: 300)
                 Text(state.cleanLabel).font(.system(size: 12)).opacity(0.7).lineLimit(1).truncationMode(.middle).frame(width: 300)
+                PillButton(title: state.cancelRequested ? "Berhenti selepas item ini" : "Berhenti", icon: "stop.fill", filled: false) { state.cancelRequested = true }
+                    .disabled(state.cancelRequested)
             }
             .padding(28)
             .background(RoundedRectangle(cornerRadius: 20).fill(Color.black.opacity(0.5)))
@@ -731,7 +794,7 @@ struct ScanProgress: View {
             }
             ScanBar(fraction: state.scanFraction, height: 7)
             if !state.scanPending.isEmpty {
-                Text("Masih berjalan: " + state.scanPending.joined(separator: ", "))
+                Text(tr("Masih berjalan: ") + state.scanPending.map(tr).joined(separator: ", "))
                     .font(.system(size: 11.5)).opacity(0.65).lineLimit(2)
             }
         }

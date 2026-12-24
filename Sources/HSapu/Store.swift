@@ -54,11 +54,11 @@ enum Prefs {
     private static func date(_ key: String) -> Date? { defaults.object(forKey: key) as? Date }
 
     static var lowDiskAlert: Bool {
-        get { bool("sapu.lowDiskAlert", false) }
+        get { bool("sapu.lowDiskAlert", true) }
         set { defaults.set(newValue, forKey: "sapu.lowDiskAlert") }
     }
     static var lowDiskGB: Int {
-        get { int("sapu.lowDiskGB", 50) }
+        get { int("sapu.lowDiskGB", DiskAlert.defaultGB) }
         set { defaults.set(newValue, forKey: "sapu.lowDiskGB") }
     }
     /// 0 = mati, selain itu bilangan hari antara imbasan automatik.
@@ -77,6 +77,10 @@ enum Prefs {
     static var lastLowDiskNotice: Date? {
         get { date("sapu.lastLowDiskNotice") }
         set { defaults.set(newValue, forKey: "sapu.lastLowDiskNotice") }
+    }
+    static var lastLowDiskLevel: Int {
+        get { int("sapu.lastLowDiskLevel", 0) }
+        set { defaults.set(newValue, forKey: "sapu.lastLowDiskLevel") }
     }
     static var lastAutoScan: Date? {
         get { date("sapu.lastAutoScan") }
@@ -218,6 +222,8 @@ struct HistoryEntry: Codable, Identifiable {
     var note: String
     /// Senarai item yang dipadam. Kosong untuk rekod lama (sebelum 1.2.0).
     var items: [HistoryItem]?
+    /// Saiz yang dialih ke Trash. Tak dikira dalam `freed` sebab ruangnya belum bebas.
+    var trashed: Int64?
 }
 
 struct DaySummary: Identifiable {
@@ -238,10 +244,10 @@ enum History {
             .map { $0.element }
     }
 
-    static func record(freed: Int64, count: Int, note: String, items: [HistoryItem]? = nil) {
+    static func record(freed: Int64, count: Int, note: String, items: [HistoryItem]? = nil, trashed: Int64 = 0) {
         guard count > 0 else { return }
         var list = Store.load([HistoryEntry].self, file) ?? []
-        list.append(HistoryEntry(date: Date(), freed: freed, count: count, note: note, items: items))
+        list.append(HistoryEntry(date: Date(), freed: freed, count: count, note: note, items: items, trashed: trashed > 0 ? trashed : nil))
         Store.save(list, file)
     }
 
@@ -261,6 +267,49 @@ enum History {
 
 // MARK: notifikasi, log masuk, akses cakera
 
+/// Dua tahap amaran: rendah (had yang pengguna tetapkan) dan kritikal (hampir penuh).
+enum DiskAlert {
+    enum Level: Int { case ok, low, critical }
+
+    /// 10% daripada disk, antara 10 dan 50 GB, supaya sesuai untuk Mac 256 GB dan juga 2 TB.
+    static let defaultGB: Int = {
+        let v = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeTotalCapacityKey])
+        return defaultGB(total: Int64(v?.volumeTotalCapacity ?? 0))
+    }()
+
+    static func defaultGB(total: Int64) -> Int {
+        guard total > 0 else { return 50 }
+        return max(10, min(50, Int((Double(total) / 1e10 / 10).rounded()) * 10))
+    }
+
+    static func level(free: Int64, lowGB: Int) -> Level {
+        let gb = Double(free) / 1e9
+        if gb < max(5, Double(lowGB) * 0.3) { return .critical }
+        return gb < Double(lowGB) ? .low : .ok
+    }
+
+    /// Rendah: sekali sehari. Kritikal: setiap 4 jam. Bila keadaan bertambah teruk: serta-merta.
+    static func shouldNotify(_ level: Level, last: Level, at: Date?, now: Date = Date()) -> Bool {
+        guard level != .ok else { return false }
+        guard let at, level.rawValue <= last.rawValue else { return true }
+        return now.timeIntervalSince(at) > (level == .critical ? 4 : 24) * 3600
+    }
+}
+
+/// Klik pada notifikasi membuka kategori yang paling besar.
+final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationRouter()
+    var open: ((String) -> Void)?
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let id = r.notification.request.content.userInfo["category"] as? String ?? ""
+        DispatchQueue.main.async { self.open?(id); done() }
+    }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .sound]) }
+}
+
 enum Notifier {
     /// Notifikasi hanya berfungsi untuk .app sebenar, bukan binari terus.
     static var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
@@ -272,12 +321,13 @@ enum Notifier {
         }
     }
 
-    static func send(_ title: String, _ body: String) {
+    static func send(_ title: String, _ body: String, category: String = "") {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
+        c.userInfo = ["category": category]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 }

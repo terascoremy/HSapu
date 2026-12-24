@@ -17,11 +17,13 @@ Clear caches, build leftovers, `node_modules`, git worktrees and simulator data 
 
 ## Highlights
 
+- **AI tools.** Old Claude Code and Codex sessions by age (7, 30 or 90 days), Claude temporary files and app caches. Open and recent sessions are locked and checked again right before removal.
+- **Build output and Docker.** `Pods`, `.next`, `build` and similar folders in your projects, plus unused Docker build cache, images and containers. Docker volumes are never removed.
 - **Cleaner.** System caches, Xcode, developer caches, `node_modules`, git worktrees, home folders, Downloads and large files. Every item has a safety level, a preview before delete and an option to send it to the Trash.
 - **Workspace.** A worktree manager, a build and release tracker (version, build number, CI status) and a developer dashboard for Docker, simulators, emulators and disk.
 - **Simulators.** Runtimes and devices with their size: erase, delete or shut down.
 - **History.** Every action is recorded, grouped by day, with a chart of space freed.
-- **Background.** Menu bar icon, low disk space notifications and scheduled scans.
+- **Background.** Menu bar icon, two-level low disk space alerts (on by default) and scheduled scans.
 - **Private.** No account and no analytics. The only network request is the update check on GitHub.
 
 ## Build
@@ -38,7 +40,9 @@ The version lives in `Sources/HSapu/Version.swift` only.
 ```bash
 .build/debug/HSapu --selftest        # cleaning and worktrees
 .build/debug/HSapu --selftest-core   # caches, exclusions, history, simulators, updates
+.build/debug/HSapu --selftest-ai     # sessions, build output, Docker and alerts
 .build/debug/HSapu --scan [--big] [--all]   # scan without the GUI
+.build/debug/HSapu --worktrees       # status of every git worktree, read only
 .build/debug/HSapu --check-update [version] # check GitHub for a newer release
 ```
 
