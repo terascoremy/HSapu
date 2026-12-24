@@ -11,7 +11,11 @@ STAGE=$(mktemp -d)
 cp -R build/$NAME.app "$STAGE/"; ln -s /Applications "$STAGE/Applications"
 mkdir "$STAGE/.background"; cp build/dmg-bg.png "$STAGE/.background/bg.png"
 rm -f "$RW" "$OUT"
-hdiutil create -volname "$VOL" -srcfolder "$STAGE" -ov -format UDRW -fs HFS+ "$RW" >/dev/null
+# makehybrid needs no mount. "hdiutil create -srcfolder" fails with "Resource busy" when another program refuses the unmount.
+HY="build/$NAME-hybrid.dmg"; rm -f "$HY"
+hdiutil makehybrid -hfs -hfs-volume-name "$VOL" -o "$HY" "$STAGE" >/dev/null
+hdiutil convert "$HY" -format UDRW -o "$RW" >/dev/null; rm -f "$HY"
+hdiutil resize -size 40m "$RW"   # room for the Finder layout
 rm -rf "$STAGE"
 DEV=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | grep Apple_HFS | awk '{print $1}')
 sleep 2
